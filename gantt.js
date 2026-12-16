@@ -155,6 +155,7 @@
     wrap.style.setProperty("--gt-row",D.rowH+"px");
     wrap.style.setProperty("--gt-day",D.dayW+"px");
     wrap.style.setProperty("--gt-sw",sw+"px");
+    wrap.style.setProperty("--gt-lw",leftW+"px");
     wrap.style.setProperty("--gt-hh",Math.round(D.rowH*(1.35+(opts.weekNums?0.55:0)))+"px");
     wrap.dataset.from=fmtISO(rg.from); wrap.dataset.dayw=D.dayW;
 
@@ -209,7 +210,10 @@
       cell.className="gt-mon m"+(mi++%2); cell.style.width=(n*D.dayW)+"px";
       // short spans can't fit the full name; keep it readable
       var label=MON[d.getMonth()]+(d.getFullYear()!==firstY?" "+d.getFullYear():"");
-      cell.textContent = n*D.dayW<70 ? MON[d.getMonth()].slice(0,3) : label;
+      // the label is sticky: it stays pinned beside the task table while its month is in view
+      var ml=document.createElement("span"); ml.className="gt-ml";
+      ml.textContent = n*D.dayW<70 ? MON[d.getMonth()].slice(0,3) : label;
+      cell.appendChild(ml);
       mon.appendChild(cell);
       d=addDays(mEnd,1);
     }
@@ -280,6 +284,11 @@
         bar.style.left=(x+1)+"px"; bar.style.width=(len*D.dayW-2)+"px";
         bar.style.height=D.barH+"px"; bar.style.top=Math.round((D.rowH-D.barH)/2)+"px";
         barStyle(bar,it);
+        if(opts.canResize!==false){                       // visible grab handles on the draggable ends
+          var gw=Math.min(10, Math.floor((len*D.dayW-2)/3))+"px";
+          if(bar.dataset.first){ var gl=document.createElement("span"); gl.className="gt-grip l"; gl.style.width=gw; bar.appendChild(gl); }
+          if(bar.dataset.last){ var gr=document.createElement("span"); gr.className="gt-grip r"; gr.style.width=gw; bar.appendChild(gr); }
+        }
         bar.title=it.name+"\n"+nice(s)+(single?"":" – "+nice(e))+" · "+STATUS_LABEL[it.status];
         // date caption on the longest segment only, so it never repeats
         var txt=nice(s)+(single?"":" – "+nice(e));
@@ -344,7 +353,7 @@
   }
 
   var NEXT={ Pending:"Ongoing", Ongoing:"Done", Done:"Pending" };
-  var EDGE=7;
+  var EDGE=10;
 
   function enableDrag(root, opts){
     opts=opts||{};
@@ -363,7 +372,7 @@
     function hideTip(){ if(tip){ tip.remove(); tip=null; } }
     function hideHover(){ clearTimeout(hoverT); if(hoverEl){ hoverEl.remove(); hoverEl=null; } }
     function label(r){ var a=parseD(r.start), b=r.end?parseD(r.end):null;
-      return nice(a)+(b?" – "+nice(b):""); }
+      return nice(a)+(b?" – "+nice(b):"")+" · "+(b?daysBetween(a,b)+1:1)+(b&&daysBetween(a,b)>0?" days":" day"); }
     function suppress(){ global.Gantt._suppressClick=true; }
 
     /* the date under pixel x within a given row's timeline */
@@ -388,6 +397,7 @@
         '<div class="cal-pop-t">'+esc(cfg.title)+'</div>'+
         '<input type="text" class="cal-pop-i" placeholder="Task or milestone name">'+
         (cfg.color?'<label class="cal-pop-c"><span>Colour</span><input type="color" class="cal-pop-col" value="'+esc(cfg.color)+'"></label>':"")+
+        (cfg.duration?'<label class="cal-pop-c"><span>Duration</span><input type="number" min="1" step="1" class="cal-pop-dur" value="'+cfg.duration+'"> <span style="text-transform:none;letter-spacing:0">days</span></label>':"")+
         (cfg.status?'<label class="cal-pop-c"><span>Status</span><select class="cal-pop-st">'+
           STATUSES.map(function(s){ return '<option value="'+s+'"'+(s===cfg.status?" selected":"")+'>'+STATUS_LABEL[s]+"</option>"; }).join("")+
           "</select></label>":"")+
@@ -405,9 +415,11 @@
       var inp=pop.querySelector(".cal-pop-i"); inp.value=cfg.value||""; inp.focus();
       try{ inp.setSelectionRange(0,inp.value.length,"backward"); }catch(e){ inp.select(); }
       function commit(save){
-        var colEl=pop.querySelector(".cal-pop-col"), stEl=pop.querySelector(".cal-pop-st");
-        var v=inp.value, col=colEl?colEl.value:null, st=stEl?stEl.value:null;
-        closePop(); if(save && cfg.save) cfg.save(v, col, st);
+        var colEl=pop.querySelector(".cal-pop-col"), stEl=pop.querySelector(".cal-pop-st"),
+            duEl=pop.querySelector(".cal-pop-dur");
+        var v=inp.value, col=colEl?colEl.value:null, st=stEl?stEl.value:null,
+            du=duEl?parseInt(duEl.value,10):null;
+        closePop(); if(save && cfg.save) cfg.save(v, col, st, du);
       }
       inp.addEventListener("keydown",function(e){
         if(e.key==="Enter"){ e.preventDefault(); commit(true); }
@@ -473,7 +485,11 @@
         e.preventDefault();
         openPop(tgt.getBoundingClientRect(),{
           title:"Edit task", value:it.name, color:it.color||"#2e86c1", status:it.status,
-          save:function(v,col,st){
+          duration: canResize() ? (it.end&&it.end>it.start ? daysBetween(parseD(it.start),parseD(it.end))+1 : 1) : 0,
+          save:function(v,col,st,du){
+            var cur=(it.end&&it.end>it.start)?daysBetween(parseD(it.start),parseD(it.end))+1:1;
+            if(du && du>0 && du!==cur && opts.onEdit)       // typed duration -> new end date
+              opts.onEdit(it.id, it.start, du===1?"":fmtISO(addDays(parseD(it.start),du-1)));
             if(v!==it.name && opts.onRename) opts.onRename(it.id,v);
             if(col && col.toLowerCase()!==String(it.color||"").toLowerCase() && opts.onColor) opts.onColor(it.id,col);
             if(st && st!==it.status && opts.onStatus) opts.onStatus(it.id,st);
@@ -496,15 +512,16 @@
     function zone(bar,x){
       if(!canResize()) return "move";
       var r=bar.getBoundingClientRect();
-      if(bar.dataset.first && (x-r.left)<=EDGE) return "left";
-      if(bar.dataset.last && (r.right-x)<=EDGE) return "right";
+      var edge=Math.min(EDGE, r.width/3);                 // narrow bars keep a middle to grab
+      if(bar.dataset.first && (x-r.left)<=edge) return "left";
+      if(bar.dataset.last && (r.right-x)<=edge) return "right";
       return "move";
     }
     root.addEventListener("mousemove",function(e){
       if(drag||make) return;
       var bar=e.target.closest&&e.target.closest(".gt-bar");
-      root.style.cursor = bar ? (zone(bar,e.clientX)==="move"?"grab":"ew-resize")
-        : (e.target.closest&&e.target.closest(".gt-r") ? "crosshair" : "");
+      if(bar) bar.style.cursor = zone(bar,e.clientX)==="move" ? "grab" : "ew-resize";
+      root.style.cursor = (!bar && e.target.closest&&e.target.closest(".gt-r")) ? "crosshair" : "";
     });
 
     root.addEventListener("mousedown",function(ev){
@@ -595,6 +612,7 @@
       var r=resultFor(drag.id,drag.mode,delta);
       showTip(ev.clientX,ev.clientY,(drag.group.length>1?drag.group.length+" tasks · ":"")+
         (drag.group.length>1? (delta>0?"+":"")+delta+" days" : label(r)));
+      var ft=drag.bars[drag.id]&&drag.bars[drag.id][0]; if(ft) ft.style.cursor = drag.mode==="move"?"grabbing":"ew-resize";
     });
 
     document.addEventListener("mouseup",function(ev){

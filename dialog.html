@@ -135,6 +135,7 @@
               from: $("mFrom").value, to: $("mTo").value, weekNums: $("weekNums").checked,
               rowFrom: $("rFrom").value, rowTo: $("rTo").value,
               fitMonths: pr === "auto" ? 0 : +pr,
+              canResize: available.indexOf("end") >= 0,
               viewWidth: document.documentElement.clientWidth - 30 };
     for (var k in extra) o[k] = extra[k];
     return o;
