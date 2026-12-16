@@ -80,7 +80,8 @@
   /* ---- config, stored inside the workbook ---- */
   function defaults(){
     return { sheet:"", table:"", mapping:{}, density:"comfortable",
-             perRow:"auto", showDates:false, hidden:[] };
+             perRow:"auto", showDates:false, hidden:[],
+             mFrom:"", mTo:"", hideEmpty:false, weekNums:false };
   }
   function loadConfig(){
     var raw=null;
@@ -99,6 +100,26 @@
         Office.context.document.settings.saveAsync(function(r){
           if(r.status===Office.AsyncResultStatus.Succeeded) res(true);
           else rej(new Error(r.error?r.error.message:"could not save settings"));
+        });
+      }catch(e){ rej(e); }
+    });
+  }
+
+  /* Annotated-view design, keyed by sheet, stored inside the workbook so it
+     survives cache clears and travels with the file. */
+  var ANNO_SETTING = "timetableAnno.v1";
+  function loadDesign(key){
+    try { var all=Office.context.document.settings.get(ANNO_SETTING); return (all&&all[key])||null; }
+    catch(e){ return null; }
+  }
+  function saveDesign(key, json){
+    return new Promise(function(res,rej){
+      try{
+        var all=Office.context.document.settings.get(ANNO_SETTING)||{};
+        all[key]=json; Office.context.document.settings.set(ANNO_SETTING, all);
+        Office.context.document.settings.saveAsync(function(r){
+          if(r.status===Office.AsyncResultStatus.Succeeded) res(true);
+          else rej(new Error(r.error?r.error.message:"could not save the design"));
         });
       }catch(e){ rej(e); }
     });
@@ -346,6 +367,53 @@
     });
   }
 
+  /* Make sure a Colour column exists and is mapped, adding one if needed, so a
+     right-click recolour in the annotated view lands in the sheet (and colours
+     the calendar view too). */
+  function ensureColorColumn(cfg){
+    if(cfg.mapping.color) return Promise.resolve(false);
+    return Excel.run(function(ctx){
+      return grid(ctx,cfg).then(function(g){
+        var lower=g.headers.map(function(h){ return String(h).toLowerCase().trim(); });
+        var idx=lower.indexOf("colour"); if(idx<0) idx=lower.indexOf("color");
+        if(idx>=0){ cfg.mapping.color=g.headers[idx]; return ctx.sync().then(function(){ return false; }); }
+        if(g.isTable){
+          g.table.columns.add(null, null, "Colour"); cfg.mapping.color="Colour";
+          return ctx.sync().then(function(){ return true; });
+        }
+        // plain range: write a header cell just past the last column
+        g.sheet.getCell(g.firstRow-1, g.firstCol+g.ncols).values=[["Colour"]];
+        cfg.mapping.color="Colour";
+        return ctx.sync().then(function(){ return true; });
+      });
+    }).then(function(added){ return saveConfig(cfg).then(function(){ return added; }); });
+  }
+  function setColor(cfg,id,value){
+    return ensureColorColumn(cfg).then(function(){ return update(cfg,id,"color",value); });
+  }
+
+  /* Move many tasks at once. A slipped timetable normally means "everything from
+     here on moves", and writing that one task at a time is slow and can leave the
+     sheet half-updated; this resolves every row first, then writes in one sync. */
+  function shiftDates(cfg, moves){
+    if(!moves || !moves.length) return Promise.resolve(0);
+    return Excel.run(function(ctx){
+      return grid(ctx,cfg).then(function(g){
+        var rc=resolveCols(g,cfg);
+        var built=buildItems(g,rc.col), rowOf={};
+        built.items.forEach(function(it){ rowOf[it.id]=it.row; });
+        var n=0;
+        moves.forEach(function(m){
+          var r=rowOf[m.id]; if(r===undefined) return;
+          writeCell(g,rc.col,r,"start",m.start||"");
+          if(rc.col.end!==undefined) writeCell(g,rc.col,r,"end",m.end||"");
+          n++;
+        });
+        return ctx.sync().then(function(){ return n; });
+      });
+    });
+  }
+
   // Move / resize writes both dates in one round trip so the bar never lands
   // half-updated. `end` of "" clears the End cell (task becomes single-day).
   function setDates(cfg,id,start,end){
@@ -465,8 +533,10 @@
   global.Xl = {
     FIELDS:FIELDS, REQUIRED:REQUIRED, PALETTE:PALETTE,
     loadConfig:loadConfig, saveConfig:saveConfig, defaults:defaults,
+    loadDesign:loadDesign, saveDesign:saveDesign,
     listSources:listSources, headersAt:headersAt, isCellRef:isCellRef,
-    read:read, update:update, setDates:setDates, add:add, addFull:addFull, remove:remove,
+    read:read, update:update, setColor:setColor, setDates:setDates, shiftDates:shiftDates,
+    add:add, addFull:addFull, remove:remove,
     sortByDate:sortByDate, selectRow:selectRow, watch:watch,
     toStatus:toStatus, toISO:toISO, isoToSerial:isoToSerial, serialToISO:serialToISO
   };
