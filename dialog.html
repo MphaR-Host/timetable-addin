@@ -40,7 +40,7 @@
   <button class="hbtn" id="undoBtn" title="Undo the last change">↩ Undo</button>
   <span class="viewtog">
     <button class="hbtn on" id="viewCal">📅 Calendar</button>
-    <button class="hbtn" id="viewAnno">🏷 Annotated</button>
+    <button class="hbtn" id="viewGantt">📊 Gantt</button>
   </span>
   <span id="calControls" style="display:contents">
     <label class="mini" style="color:#fff">Size
@@ -51,7 +51,7 @@
         <option value="xlarge">Extra large</option>
       </select>
     </label>
-    <label class="mini" style="color:#fff">Months per row
+    <label class="mini" style="color:#fff" id="perRowLbl">Months per row
       <select id="perRow">
         <option value="auto" selected>Auto</option>
         <option value="1">1</option><option value="2">2</option>
@@ -59,13 +59,14 @@
       </select>
     </label>
     <label class="mini" style="color:#fff"><input type="checkbox" id="showDates"> dates on bars</label>
-    <div class="pngwrap">
+    <div class="pngwrap" id="pngWrap">
       <button class="hbtn" id="pngBtn">🖼 Save PNG ▾</button>
       <div class="pngmenu" id="pngMenu"></div>
     </div>
     <button class="hbtn" id="printBtn">🖨 Print / PDF</button>
   </span>
-  <button class="hbtn" id="annoPng" style="display:none">🖼 Export PNG</button>
+  <button class="hbtn" id="ganttAdd" style="display:none" title="Add a task starting today">+ Add task</button>
+  <button class="hbtn" id="ganttPng" style="display:none">🖼 Save Gantt PNG</button>
 </div>
 
 <div class="wrapbig">
@@ -75,14 +76,13 @@
   </div>
   <div class="skey" id="skey"></div>
   <div id="calendar"></div>
-  <div id="annoBar" class="anno-bar" style="display:none"></div>
-  <div id="annoWrap" style="display:none"><div id="annoBoard" class="an-board"></div></div>
+  <div id="ganttWrap" style="display:none"></div>
 </div>
 
 <div class="toast" id="toast"></div>
 
 <script src="calendar.js"></script>
-<script src="annotated.js"></script>
+<script src="gantt.js"></script>
 <script>
 /* The dialog cannot reach the Excel object model, so it asks the task pane to
    act on its behalf and receives the data back the same way. */
@@ -100,8 +100,17 @@
   }
 
   var view = "cal";
+  function ganttOpts(extra){
+    var o = { hidden: hidden, density: $("density").value, showDates: $("showDates").checked,
+              title: $("ttl").textContent };
+    for (var k in extra) o[k] = extra[k];
+    return o;
+  }
   function draw(){
-    if (view === "anno") { if (Annotated.isMounted()) Annotated.update(items); return; }
+    if (view === "gantt") {
+      Gantt.render($("ganttWrap"), items, ganttOpts({ scrollToToday: false }));
+      return;
+    }
     Cal.statusKey($("skey"), items);
     Cal.render($("calendar"), items, {
       hidden: hidden,
@@ -112,26 +121,18 @@
     buildPngMenu();
   }
 
-  /* Switch between the calendar view and the annotated (slide) view. */
-  function ensureAnnoMounted(){
-    if (Annotated.isMounted()) return;
-    Annotated.mount($("annoBoard"), $("annoBar"), {
-      storeKey: ($("ttl").textContent || "timetable"),
-      canResize: function(){ return available.indexOf("end") >= 0; },
-      onEdit: function(id, start, end){ send({ op:"setdates", id:id, start:start, end:end }); toast("Updating Excel…"); }
-    });
-  }
+  /* Switch between the calendar and the Gantt. */
   function setView(v){
     view = v;
-    var anno = v === "anno";
-    ["hint","skey","calendar"].forEach(function(id){ var e=$(id); if(e) e.style.display = anno ? "none" : ""; });
-    $("calControls").style.display = anno ? "none" : "contents";
-    $("annoPng").style.display = anno ? "" : "none";
-    $("annoBar").style.display = anno ? "flex" : "none";
-    $("annoWrap").style.display = anno ? "block" : "none";
-    $("viewCal").classList.toggle("on", !anno);
-    $("viewAnno").classList.toggle("on", anno);
-    if (anno) ensureAnnoMounted();
+    var g = v === "gantt";
+    ["hint","skey","calendar"].forEach(function(id){ var e=$(id); if(e) e.style.display = g ? "none" : ""; });
+    ["perRowLbl","pngWrap","printBtn"].forEach(function(id){ $(id).style.display = g ? "none" : ""; });
+    $("ganttWrap").style.display = g ? "block" : "none";
+    $("ganttPng").style.display = g ? "" : "none";
+    $("ganttAdd").style.display = g ? "" : "none";
+    $("viewCal").classList.toggle("on", !g);
+    $("viewGantt").classList.toggle("on", g);
+    window.scrollTo(0, 0);
     draw();
   }
 
@@ -282,6 +283,30 @@
     exportEl(target, baseTitle() + "_all_months.png", "all months");
   }
 
+  /* Gantt PNG: render a second, un-scrolled copy off-screen at full width. */
+  function exportGantt(){
+    if (!window.html2canvas) { toast("PNG library not loaded — reload the window"); return; }
+    if (capturing) return;
+    capturing = true; toast("Rendering Gantt…");
+    var frame = document.createElement("div"); frame.className = "gt-frame";
+    document.body.appendChild(frame);
+    var g = Gantt.render(frame, items, ganttOpts({ scrollToToday: false }));
+    var w = g.querySelector(".gt-inner").offsetWidth + 28;
+    frame.style.width = w + "px";
+    var filename = baseTitle() + "_gantt.png";
+    afterFonts(function(){
+      html2canvas(frame, {
+        backgroundColor: "#ffffff", scale: 2, useCORS: true, logging: false,
+        width: frame.offsetWidth, height: frame.offsetHeight, windowWidth: w + 40,
+        onclone: function(doc){ doc.body.classList.add("pngfix"); }
+      })
+      .then(function(c){ return saveCanvas(c, filename); })
+      .then(function(){ toast("Saved " + filename); })
+      .catch(function(e){ toast("PNG failed: " + (e && e.message || e)); })
+      .then(function(){ frame.remove(); capturing = false; });
+    });
+  }
+
   Office.onReady(function () {
     Office.context.ui.addHandlerAsync(Office.EventType.DialogParentMessageReceived,
       function (arg) {
@@ -310,18 +335,12 @@
       e.stopPropagation(); $("pngMenu").classList.toggle("open");
     });
     $("viewCal").addEventListener("click", function(){ setView("cal"); });
-    $("viewAnno").addEventListener("click", function(){ setView("anno"); });
-    $("annoPng").addEventListener("click", function(){
-      if (!window.html2canvas) { toast("PNG library not loaded — reload the window"); return; }
-      if (capturing) return; capturing = true; toast("Rendering annotated view…");
-      afterFonts(function(){
-        Annotated.exportCanvas(window.html2canvas)
-          .then(function(c){ return saveCanvas(c, baseTitle() + "_annotated.png"); })
-          .then(function(){ toast("Saved " + baseTitle() + "_annotated.png"); })
-          .catch(function(e){ toast("PNG failed: " + (e && e.message || e)); })
-          .then(function(){ capturing = false; });
-      });
+    $("viewGantt").addEventListener("click", function(){ setView("gantt"); });
+    $("ganttAdd").addEventListener("click", function(){
+      var d = new Date(), iso = d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
+      send({ op:"add", start:iso, end:"", name:"" }); toast("Adding to Excel");
     });
+    $("ganttPng").addEventListener("click", exportGantt);
     document.addEventListener("click", function(e){
       if (!e.target.closest(".pngwrap")) closePngMenu();
     });
@@ -329,10 +348,20 @@
 
   /* jump to the row in Excel — unless a drag (move/resize) just happened */
   document.addEventListener("click", function(e){
-    if (Cal._suppressClick) { Cal._suppressClick = false; e.stopPropagation(); return; }
+    if (Cal._suppressClick || Gantt._suppressClick) { Cal._suppressClick = false; Gantt._suppressClick = false; e.stopPropagation(); return; }
     var el = e.target.closest("[data-jump]");
     if (el) { e.stopPropagation(); send({ op:"select", id: el.dataset.jump }); toast("Selected in Excel"); }
   }, true);
+
+  /* Gantt: drag a bar to move it, drag an end to resize it */
+  Gantt.enableDrag($("ganttWrap"), {
+    items: function(){ return items; },
+    canResize: function(){ return available.indexOf("end") >= 0; },
+    onEdit: function(id, start, end){
+      send({ op:"setdates", id:id, start:start, end:end });
+      toast("Updating Excel…");
+    }
+  });
 
   /* drag to move/resize; right-click a box to add/edit its text */
   Cal.enableDrag(document.getElementById("calendar"), {
