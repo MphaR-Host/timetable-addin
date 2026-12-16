@@ -383,6 +383,7 @@
 
   function render(target, items, opts){
     opts = opts || {};
+    var keepX = window.pageXOffset, keepY = window.pageYOffset;
     LAST = { target:target, items:items, opts:opts };
     var hidden = opts.hidden || [];
     var dated = items.filter(function(it){ return iStart(it); });
@@ -416,6 +417,7 @@
     applyDensity(opts.density, opts.perRow);
     balanceWeeks(target);
     if(opts.scrollToday) scrollToToday(target);
+    else window.scrollTo(keepX, keepY);          // re-rendering must not make the view jump
   }
 
   /* Bring the month containing today into view - on a long project the calendar
