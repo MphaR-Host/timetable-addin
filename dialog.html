@@ -39,8 +39,8 @@
   <span class="t" id="ttl">Timetable</span>
   <button class="hbtn" id="undoBtn" title="Undo the last change">↩ Undo</button>
   <span class="viewtog">
-    <button class="hbtn on" id="viewCal">📅 Calendar</button>
     <button class="hbtn" id="viewAnno">🏷 Annotated</button>
+    <button class="hbtn on" id="viewGantt">📊 Gantt</button>
   </span>
   <span id="calControls" style="display:contents">
     <label class="mini" style="color:#fff">Size
@@ -51,38 +51,24 @@
         <option value="xlarge">Extra large</option>
       </select>
     </label>
-    <label class="mini" style="color:#fff">Months per row
-      <select id="perRow">
-        <option value="auto" selected>Auto</option>
-        <option value="1">1</option><option value="2">2</option>
-        <option value="3">3</option><option value="4">4</option>
-      </select>
-    </label>
     <label class="mini" style="color:#fff"><input type="checkbox" id="showDates"> dates on bars</label>
-    <div class="pngwrap">
-      <button class="hbtn" id="pngBtn">🖼 Save PNG ▾</button>
-      <div class="pngmenu" id="pngMenu"></div>
-    </div>
     <button class="hbtn" id="printBtn">🖨 Print / PDF</button>
   </span>
+  <button class="hbtn" id="ganttAdd" title="Add a task starting today">+ Add task</button>
+  <button class="hbtn" id="ganttPng">🖼 Save Gantt PNG</button>
   <button class="hbtn" id="annoPng" style="display:none">🖼 Export PNG</button>
 </div>
 
 <div class="wrapbig">
-  <div class="banner info" id="hint">
-    Click any bar or milestone to select its row in Excel · click a day to add a task ·
-    drag across days for a multi-day task.
-  </div>
-  <div class="skey" id="skey"></div>
-  <div id="calendar"></div>
+  <div id="ganttWrap"></div>
   <div id="annoBar" class="anno-bar" style="display:none"></div>
   <div id="annoWrap" style="display:none"><div id="annoBoard" class="an-board"></div></div>
 </div>
 
 <div class="toast" id="toast"></div>
 
-<script src="calendar.js"></script>
 <script src="annotated.js"></script>
+<script src="gantt.js"></script>
 <script>
 /* The dialog cannot reach the Excel object model, so it asks the task pane to
    act on its behalf and receives the data back the same way. */
@@ -99,20 +85,22 @@
     try { Office.context.ui.messageParent(JSON.stringify(obj)); } catch(e){}
   }
 
-  var view = "cal";
+  var view = "gantt";
+  function ganttOpts(extra){
+    var o = { hidden: hidden, density: $("density").value, showDates: $("showDates").checked,
+              title: $("ttl").textContent };
+    for (var k in extra) o[k] = extra[k];
+    return o;
+  }
   function draw(){
-    if (view === "anno") { if (Annotated.isMounted()) Annotated.update(items); return; }
-    Cal.statusKey($("skey"), items);
-    Cal.render($("calendar"), items, {
-      hidden: hidden,
-      density: $("density").value,
-      perRow: $("perRow").value,
-      showDates: $("showDates").checked
-    });
-    buildPngMenu();
+    if (view === "gantt") {
+      Gantt.render($("ganttWrap"), items, ganttOpts({ scrollToToday: false }));
+      return;
+    }
+    if (view === "anno" && Annotated.isMounted()) Annotated.update(items);
   }
 
-  /* Switch between the calendar view and the annotated (slide) view. */
+  /* Switch between the Gantt and the annotated (slide) view. */
   function ensureAnnoMounted(){
     if (Annotated.isMounted()) return;
     Annotated.mount($("annoBoard"), $("annoBar"), {
@@ -123,14 +111,18 @@
   }
   function setView(v){
     view = v;
-    var anno = v === "anno";
-    ["hint","skey","calendar"].forEach(function(id){ var e=$(id); if(e) e.style.display = anno ? "none" : ""; });
+    var anno = v === "anno", gantt = v === "gantt";
     $("calControls").style.display = anno ? "none" : "contents";
+    $("printBtn").style.display = gantt ? "" : "none";
+    $("ganttPng").style.display = gantt ? "" : "none";
+    $("ganttAdd").style.display = gantt ? "" : "none";
+    $("ganttWrap").style.display = gantt ? "block" : "none";
+    $("viewGantt").classList.toggle("on", gantt);
     $("annoPng").style.display = anno ? "" : "none";
     $("annoBar").style.display = anno ? "flex" : "none";
     $("annoWrap").style.display = anno ? "block" : "none";
-    $("viewCal").classList.toggle("on", !anno);
     $("viewAnno").classList.toggle("on", anno);
+    window.scrollTo(0, 0);
     if (anno) ensureAnnoMounted();
     draw();
   }
@@ -139,37 +131,6 @@
   var capturing = false;
   function safeName(s){ return String(s||"timetable").replace(/[^\w\-]+/g,"_").replace(/^_+|_+$/g,"")||"timetable"; }
   function baseTitle(){ return safeName($("ttl").textContent || "Timetable"); }
-  function closePngMenu(){ $("pngMenu").classList.remove("open"); }
-
-  function monthName(m){ return ((m.querySelector(".mhead") || {}).textContent || "month").trim(); }
-  function buildPngMenu(){
-    var menu = $("pngMenu"); menu.innerHTML = "";
-    var months = [].slice.call(document.querySelectorAll("#calendar .month"));
-    var all = document.createElement("button");
-    all.textContent = "🗓  All months — one image";
-    all.onclick = function(){ closePngMenu(); exportAll(); };
-    menu.appendChild(all);
-    if (months.length) {
-      var hdL = document.createElement("div"); hdL.className = "hd";
-      hdL.textContent = "Landscape 16:9 — slide-ready (calendar + guide)"; menu.appendChild(hdL);
-      months.forEach(function(m){
-        var name = monthName(m);
-        var b = document.createElement("button");
-        b.textContent = "🖥  " + name;
-        b.onclick = function(){ closePngMenu(); exportLandscape(m, name); };
-        menu.appendChild(b);
-      });
-      var hd = document.createElement("div"); hd.className = "hd";
-      hd.textContent = "Vertical — calendar + guide below"; menu.appendChild(hd);
-      months.forEach(function(m){
-        var name = monthName(m);
-        var b = document.createElement("button");
-        b.textContent = "📄  " + name;
-        b.onclick = function(){ closePngMenu(); exportOne(m, name); };
-        menu.appendChild(b);
-      });
-    }
-  }
 
   /* Wait for web fonts before snapping, or html2canvas can capture a fallback
      face and shift the layout so the PNG differs from what's on screen. */
@@ -177,73 +138,6 @@
     if (document.fonts && document.fonts.ready && document.fonts.ready.then)
       document.fonts.ready.then(fn, fn);
     else fn();
-  }
-  /* Center the captured content on a white 16:9 canvas (letterbox), so the
-     landscape PNG is always exactly 16:9 without scaling or distorting the
-     calendar — only symmetric white margins are added. */
-  function letterbox169(src){
-    var ratio = 16/9, W = src.width, H = src.height, bw, bh;
-    if (W/H >= ratio){ bw = W; bh = Math.round(W/ratio); }
-    else { bh = H; bw = Math.round(H*ratio); }
-    var out = document.createElement("canvas"); out.width = bw; out.height = bh;
-    var ctx = out.getContext("2d");
-    ctx.fillStyle = "#ffffff"; ctx.fillRect(0,0,bw,bh);
-    ctx.drawImage(src, Math.round((bw-W)/2), Math.round((bh-H)/2));
-    return out;
-  }
-  function grab(el){
-    return html2canvas(el, {
-      backgroundColor: "#ffffff", scale: 2, useCORS: true, logging: false,
-      windowWidth: document.documentElement.scrollWidth,
-      onclone: function(doc){ doc.body.classList.add("pngfix"); }
-    });
-  }
-  /* Landscape "slide-ready" export: build an off-screen frame with the month
-     grid on the left and its guide lifted out to a card on the right, then
-     capture the whole frame at scale 3. Uses the density currently selected in
-     the toolbar, so pick Large / Extra large for the crispest slide fill. */
-  function exportLandscape(monthEl, name){
-    if (!window.html2canvas) { toast("PNG library not loaded — reload the window"); return; }
-    if (capturing) return;
-    capturing = true; toast("Rendering " + name + " (landscape)…");
-
-    var frame = document.createElement("div");
-    frame.className = "exp-frame";
-
-    var body = document.createElement("div"); body.className = "exp-body";
-
-    var monthClone = monthEl.cloneNode(true);           // keeps every inline style
-    var legend = monthClone.querySelector(".legend");
-    if (legend) legend.parentNode.removeChild(legend);  // move it to the right card
-
-    var cal = document.createElement("div"); cal.className = "exp-cal";
-    cal.appendChild(monthClone);
-    body.appendChild(cal);
-
-    var guide = document.createElement("div"); guide.className = "exp-guide";
-    guide.innerHTML = '<div class="exp-guide-h">Guide</div>';
-    if (legend) guide.appendChild(legend);
-    body.appendChild(guide);
-
-    frame.appendChild(body);
-    document.body.appendChild(frame);
-
-    // The clone is now a different width than the live grid, so milestone
-    // stacks wrap differently — re-run the height balancer over the frame.
-    try { Cal.balanceWeeks(frame); } catch(e){}
-
-    var filename = baseTitle() + "_" + safeName(name) + "_landscape.png";
-    afterFonts(function(){
-      html2canvas(frame, {
-        backgroundColor: "#ffffff", scale: 3, useCORS: true, logging: false,
-        width: frame.offsetWidth, windowWidth: frame.scrollWidth,
-        onclone: function(doc){ doc.body.classList.add("pngfix"); }
-      })
-      .then(function(c){ return saveCanvas(letterbox169(c), filename); })
-      .then(function(){ toast("Saved " + filename); })
-      .catch(function(e){ toast("PNG failed: " + (e && e.message || e)); })
-      .then(function(){ if (frame.parentNode) frame.parentNode.removeChild(frame); capturing = false; });
-    });
   }
   function saveCanvas(canvas, filename){
     return new Promise(function(res, rej){
@@ -262,24 +156,29 @@
       }
     });
   }
-  function exportEl(el, filename, label){
+  /* Gantt PNG: render a second, un-scrolled copy off-screen at its full width,
+     so the image holds the whole timeline however small the window is. */
+  function exportGantt(){
     if (!window.html2canvas) { toast("PNG library not loaded — reload the window"); return; }
     if (capturing) return;
-    capturing = true; toast("Rendering " + label + "…");
+    capturing = true; toast("Rendering Gantt…");
+    var frame = document.createElement("div"); frame.className = "gt-frame";
+    document.body.appendChild(frame);
+    var g = Gantt.render(frame, items, ganttOpts({ scrollToToday: false }));
+    var w = g.querySelector(".gt-inner").offsetWidth + 28;
+    frame.style.width = w + "px";
+    var filename = baseTitle() + "_gantt.png";
     afterFonts(function(){
-      grab(el)
-        .then(function(c){ return saveCanvas(c, filename); })
-        .then(function(){ toast("Saved " + filename); })
-        .catch(function(e){ toast("PNG failed: " + (e && e.message || e)); })
-        .then(function(){ capturing = false; });
+      html2canvas(frame, {
+        backgroundColor: "#ffffff", scale: 2, useCORS: true, logging: false,
+        width: frame.offsetWidth, height: frame.offsetHeight, windowWidth: w + 40,
+        onclone: function(doc){ doc.body.classList.add("pngfix"); }
+      })
+      .then(function(c){ return saveCanvas(c, filename); })
+      .then(function(){ toast("Saved " + filename); })
+      .catch(function(e){ toast("PNG failed: " + (e && e.message || e)); })
+      .then(function(){ frame.remove(); capturing = false; });
     });
-  }
-  function exportOne(monthEl, name){
-    exportEl(monthEl, baseTitle() + "_" + safeName(name) + ".png", name);
-  }
-  function exportAll(){
-    var target = document.querySelector("#calendar .months") || $("calendar");
-    exportEl(target, baseTitle() + "_all_months.png", "all months");
   }
 
   Office.onReady(function () {
@@ -298,7 +197,7 @@
       },
       function () { send({ op: "ready" }); });
 
-    ["density","perRow","showDates"].forEach(function(id){
+    ["density","showDates"].forEach(function(id){
       $(id).addEventListener("change", function(){
         draw();
         send({ op:"prefs", density:$("density").value, showDates:$("showDates").checked });
@@ -306,11 +205,13 @@
     });
     $("printBtn").addEventListener("click", function(){ window.print(); });
     $("undoBtn").addEventListener("click", function(){ send({ op:"undo" }); toast("Undo…"); });
-    $("pngBtn").addEventListener("click", function(e){
-      e.stopPropagation(); $("pngMenu").classList.toggle("open");
-    });
-    $("viewCal").addEventListener("click", function(){ setView("cal"); });
     $("viewAnno").addEventListener("click", function(){ setView("anno"); });
+    $("viewGantt").addEventListener("click", function(){ setView("gantt"); });
+    $("ganttAdd").addEventListener("click", function(){
+      var d = new Date(), iso = d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
+      send({ op:"add", start:iso, end:"", name:"" }); toast("Adding to Excel — click its name in Excel to rename");
+    });
+    $("ganttPng").addEventListener("click", exportGantt);
     $("annoPng").addEventListener("click", function(){
       if (!window.html2canvas) { toast("PNG library not loaded — reload the window"); return; }
       if (capturing) return; capturing = true; toast("Rendering annotated view…");
@@ -322,44 +223,25 @@
           .then(function(){ capturing = false; });
       });
     });
-    document.addEventListener("click", function(e){
-      if (!e.target.closest(".pngwrap")) closePngMenu();
-    });
   });
 
-  /* jump to the row in Excel — unless a drag (move/resize) just happened */
-  document.addEventListener("click", function(e){
-    if (Cal._suppressClick) { Cal._suppressClick = false; e.stopPropagation(); return; }
-    var el = e.target.closest("[data-jump]");
-    if (el) { e.stopPropagation(); send({ op:"select", id: el.dataset.jump }); toast("Selected in Excel"); }
-  }, true);
-
-  /* drag to move/resize; right-click a box to add/edit its text */
-  Cal.enableDrag(document.getElementById("calendar"), {
+  /* Gantt: drag a bar to move it, drag an end to resize it */
+  Gantt.enableDrag($("ganttWrap"), {
+    items: function(){ return items; },
     canResize: function(){ return available.indexOf("end") >= 0; },
     onEdit: function(id, start, end){
       send({ op:"setdates", id:id, start:start, end:end });
       toast("Updating Excel…");
-    },
-    onRename: function(id, name){
-      send({ op:"update", id:id, field:"name", value:name });
-      toast("Updating Excel…");
-    },
-    onSelect: function(id){ send({ op:"select", id:id }); },
-    onAdd: function(date, name){
-      send({ op:"add", start:date, end:"", name:name });
-      toast("Adding to Excel…");
-    },
-    onDelete: function(id){
-      send({ op:"delete", id:id });
-      toast("Removing from Excel…");
-    },
-    // drag across empty days to create a task spanning that range
-    onCreate: function(start, end){
-      send({ op:"add", start:start, end:end, name:"" });
-      toast(end ? "Added multi-day task — name it (right-click)" : "Added task — name it (right-click)");
     }
   });
+
+  /* jump to the row in Excel — unless a drag (move/resize) just happened */
+  document.addEventListener("click", function(e){
+    if (Gantt._suppressClick) { Gantt._suppressClick = false; e.stopPropagation(); return; }
+    var el = e.target.closest("[data-jump]");
+    if (el) { e.stopPropagation(); send({ op:"select", id: el.dataset.jump }); toast("Selected in Excel"); }
+  }, true);
+
 })();
 </script>
 </body>
