@@ -155,6 +155,7 @@
     wrap.style.setProperty("--gt-row",D.rowH+"px");
     wrap.style.setProperty("--gt-day",D.dayW+"px");
     wrap.style.setProperty("--gt-sw",sw+"px");
+    wrap.style.setProperty("--gt-lw",leftW+"px");
     wrap.style.setProperty("--gt-hh",Math.round(D.rowH*(1.35+(opts.weekNums?0.55:0)))+"px");
     wrap.dataset.from=fmtISO(rg.from); wrap.dataset.dayw=D.dayW;
 
@@ -209,7 +210,10 @@
       cell.className="gt-mon m"+(mi++%2); cell.style.width=(n*D.dayW)+"px";
       // short spans can't fit the full name; keep it readable
       var label=MON[d.getMonth()]+(d.getFullYear()!==firstY?" "+d.getFullYear():"");
-      cell.textContent = n*D.dayW<70 ? MON[d.getMonth()].slice(0,3) : label;
+      // the label is sticky: it stays pinned beside the task table while its month is in view
+      var ml=document.createElement("span"); ml.className="gt-ml";
+      ml.textContent = n*D.dayW<70 ? MON[d.getMonth()].slice(0,3) : label;
+      cell.appendChild(ml);
       mon.appendChild(cell);
       d=addDays(mEnd,1);
     }
