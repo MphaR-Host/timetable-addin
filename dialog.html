@@ -127,7 +127,7 @@
     try { Office.context.ui.messageParent(JSON.stringify(obj)); } catch(e){}
   }
 
-  var view = "cal";
+  var view = "cal", scrolledOnce = false, ganttScrolledOnce = false;
   function ganttOpts(extra){
     var pr = $("perRow").value;
     var o = { hidden: hidden, density: $("density").value, showDates: $("showDates").checked,
@@ -142,7 +142,8 @@
   function draw(){
     if (view === "gantt") {
       renderMonthPickers(); renderRowPickers();
-      Gantt.render($("ganttWrap"), items, ganttOpts({ scrollToToday: false }));
+      Gantt.render($("ganttWrap"), items, ganttOpts({ scrollToToday: !ganttScrolledOnce }));
+      ganttScrolledOnce = true;
       return;
     }
     if (Cal._dragging) return;          // a redraw mid-drag would detach the bar
@@ -156,8 +157,9 @@
       from: $("mFrom").value, to: $("mTo").value,
       hideEmpty: $("hideEmpty").checked,
       weekNums: $("weekNums").checked,
-      scrollToday: false      // stay on top when opened; the Today button scrolls on demand
+      scrollToday: !scrolledOnce   // Big view opens on the current month
     });
+    scrolledOnce = true;
     buildPngMenu();
   }
 
@@ -380,7 +382,7 @@
     capturing = true; toast("Rendering Gantt…");
     var frame = document.createElement("div"); frame.className = "gt-frame";
     document.body.appendChild(frame);
-    var g = Gantt.render(frame, items, ganttOpts({ scrollToToday: false }));
+    var g = Gantt.render(frame, items, ganttOpts({ scrollToToday: false, noSelection: true }));
     var w = g.querySelector(".gt-inner").offsetWidth + 28;
     frame.style.width = w + "px";
     var filename = baseTitle() + "_gantt.png";
@@ -467,6 +469,7 @@
   /* jump to the row in Excel — unless a drag (move/resize) just happened */
   document.addEventListener("click", function(e){
     if (Cal._suppressClick || Gantt._suppressClick) { Cal._suppressClick = false; Gantt._suppressClick = false; e.stopPropagation(); return; }
+    if (e.target.closest("[data-nojump]")) return;      // status pill: handled by the Gantt
     var el = e.target.closest("[data-jump]");
     if (el) { e.stopPropagation(); send({ op:"select", id: el.dataset.jump }); toast("Selected in Excel"); }
   }, true);
@@ -478,6 +481,19 @@
     onEdit: function(id, start, end){
       send({ op:"setdates", id:id, start:start, end:end });
       toast("Updating Excel…");
+    },
+    onMoveMany: function(moves){
+      send({ op:"movemany", moves:moves });
+      toast("Moving " + moves.length + " tasks…");
+    },
+    onRename: function(id, name){ send({ op:"update", id:id, field:"name", value:name }); toast("Updating Excel…"); },
+    onColor:  function(id, color){ send({ op:"update", id:id, field:"color", value:color }); },
+    onStatus: function(id, status){ send({ op:"update", id:id, field:"status", value:status }); toast("Updating Excel…"); },
+    onSelect: function(id){ send({ op:"select", id:id }); },
+    onDelete: function(id){ send({ op:"delete", id:id }); toast("Removing from Excel…"); },
+    onAdd: function(start, end, name){
+      send({ op:"add", start:start, end:end || "", name:name });
+      toast("Adding to Excel…");
     }
   });
 

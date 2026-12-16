@@ -130,11 +130,9 @@
       perRow: "auto", showDates: cfg.showDates,
       from: cfg.mFrom||"", to: cfg.mTo||"",
       hideEmpty: !!cfg.hideEmpty, weekNums: !!cfg.weekNums,
-      scrollToday: !scrolledOnce
+      scrollToday: false      // the pane must never move on its own; the Today button scrolls on demand
     });
-    scrolledOnce = true;
   }
-  var scrolledOnce = false;
 
   /* The month pickers scope a long project down to the part being worked on. */
   function renderMonthPickers(){
@@ -276,6 +274,14 @@
                  : "No tasks match";
     $("shiftApply").disabled = !m.length;
   }
+  /* Group move from the Gantt: one write, one undo step for the whole selection. */
+  function applyMoveMany(moves){
+    if(!moves || !moves.length) return;
+    var back=moves.map(function(m){ var it=itemById(m.id);
+      return { id:m.id, start:it?it.start:"", end:(it&&it.end)?it.end:"" }; });
+    pushUndo(function(){ act(Xl.shiftDates(cfg, back)).catch(function(){}); });
+    act(Xl.shiftDates(cfg, moves)).catch(function(){});
+  }
   function applyShift(fromISO, days, overlap){
     var moves = fromISO===undefined ? shiftMoves() : shiftMoves(fromISO, days, overlap);
     var d = fromISO===undefined ? (parseInt($("shiftDays").value,10)||0) : (days||0);
@@ -400,6 +406,7 @@
     if(m.op==="select"){ Xl.selectRow(cfg,m.id).catch(function(){}); return; }
     if(m.op==="update"){ applyUpdate(m.id,m.field,m.value,true); return; }
     if(m.op==="setdates"){ applySetDates(m.id,m.start,m.end,true); return; }
+    if(m.op==="movemany"){ applyMoveMany(m.moves); return; }
     if(m.op==="shift"){ applyShift(m.from, m.days, m.overlap); return; }
     if(m.op==="savedesign"){ Xl.saveDesign(m.key, m.json)
         .then(function(){ replyToDialog({ op:"toast", msg:"Design saved to workbook" }); })
