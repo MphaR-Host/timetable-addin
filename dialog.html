@@ -51,7 +51,7 @@
         <option value="xlarge">Extra large</option>
       </select>
     </label>
-    <label class="mini" style="color:#fff" id="perRowLbl">Months per row
+    <label class="mini" style="color:#fff" id="perRowLbl"><span id="perRowTxt">Months per row</span>
       <select id="perRow">
         <option value="auto" selected>Auto</option>
         <option value="1">1</option><option value="2">2</option>
@@ -61,7 +61,9 @@
     <label class="mini" style="color:#fff"><input type="checkbox" id="showDates"> dates on bars</label>
     <label class="mini" style="color:#fff" id="mFromLbl">Months
       <select id="mFrom"></select> → <select id="mTo"></select></label>
-    <button class="hbtn" id="todayBtn" title="Scroll to the current month">Today</button>
+    <label class="mini" style="color:#fff;display:none" id="rowsLbl">Rows
+      <select id="rFrom"></select> → <select id="rTo"></select></label>
+    <button class="hbtn" id="todayBtn" title="Scroll to today">Today</button>
     <label class="mini" style="color:#fff" id="hideEmptyLbl"><input type="checkbox" id="hideEmpty"> hide empty</label>
     <label class="mini" style="color:#fff" id="weekNumsLbl"><input type="checkbox" id="weekNums"> week nos.</label>
     <button class="hbtn" id="shiftBtn" title="Move a whole run of tasks earlier or later">⇄ Shift</button>
@@ -127,13 +129,19 @@
 
   var view = "cal";
   function ganttOpts(extra){
+    var pr = $("perRow").value;
     var o = { hidden: hidden, density: $("density").value, showDates: $("showDates").checked,
-              title: $("ttl").textContent };
+              title: $("ttl").textContent,
+              from: $("mFrom").value, to: $("mTo").value, weekNums: $("weekNums").checked,
+              rowFrom: $("rFrom").value, rowTo: $("rTo").value,
+              fitMonths: pr === "auto" ? 0 : +pr,
+              viewWidth: document.documentElement.clientWidth - 30 };
     for (var k in extra) o[k] = extra[k];
     return o;
   }
   function draw(){
     if (view === "gantt") {
+      renderMonthPickers(); renderRowPickers();
       Gantt.render($("ganttWrap"), items, ganttOpts({ scrollToToday: false }));
       return;
     }
@@ -166,6 +174,23 @@
     from.value=fv; to.value=tv;
   }
 
+  /* Row window for the Gantt: start (and optionally stop) at any row. */
+  function renderRowPickers(){
+    var list = items.filter(function(it){ return it.start && hidden.indexOf(it.status) === -1; });
+    var from = $("rFrom"), to = $("rTo");
+    var sig = list.map(function(it){ return it.id + "|" + it.name; }).join("\n");
+    if (from.dataset.sig === sig) return;
+    from.dataset.sig = sig;
+    var fv = from.value, tv = to.value;
+    function opt(it, i){ var n = String(it.name || "(untitled)"); if (n.length > 34) n = n.slice(0, 33) + "…";
+      return '<option value="' + i + '">' + (i + 1) + " · " + n.replace(/[&<>"]/g, "") + "</option>"; }
+    from.innerHTML = '<option value="">first</option>' + list.map(opt).join("");
+    to.innerHTML   = '<option value="">last</option>'  + list.map(opt).join("");
+    from.value = fv; to.value = tv;
+    if (from.value !== fv) from.value = "";
+    if (to.value !== tv) to.value = "";
+  }
+
   /* Bulk shift — the pane owns the data and the undo stack, so it does the work. */
   function shiftMatches(){
     var f=Cal.parseD($("shiftFrom").value), days=parseInt($("shiftDays").value,10);
@@ -188,8 +213,10 @@
     var g = v === "gantt";
     ["hint","skey","calendar"].forEach(function(id){ var e=$(id); if(e) e.style.display = g ? "none" : ""; });
     if (g) $("shiftBox").style.display = "none";
-    ["perRowLbl","pngWrap","printBtn","mFromLbl","todayBtn","hideEmptyLbl","weekNumsLbl","shiftBtn"].forEach(function(id){
-      var e=$(id); if(e) e.style.display = g ? "none" : ""; });
+    // calendar-only controls hide on the Gantt; the rest are shared
+    ["pngWrap","hideEmptyLbl"].forEach(function(id){ $(id).style.display = g ? "none" : ""; });
+    $("rowsLbl").style.display = g ? "" : "none";
+    $("perRowTxt").textContent = g ? "Months across" : "Months per row";
     $("ganttWrap").style.display = g ? "block" : "none";
     $("ganttPng").style.display = g ? "" : "none";
     $("ganttAdd").style.display = g ? "" : "none";
@@ -387,14 +414,15 @@
       },
       function () { send({ op: "ready" }); });
 
-    ["density","perRow","showDates","mFrom","mTo","hideEmpty","weekNums"].forEach(function(id){
+    ["density","perRow","showDates","mFrom","mTo","hideEmpty","weekNums","rFrom","rTo"].forEach(function(id){
       $(id).addEventListener("change", function(){
         draw();
         send({ op:"prefs", density:$("density").value, showDates:$("showDates").checked });
       });
     });
     $("todayBtn").addEventListener("click", function(){
-      if(!Cal.scrollToToday($("calendar"))) toast("This month is outside the selected range");
+      var ok = view === "gantt" ? Gantt.scrollToToday($("ganttWrap")) : Cal.scrollToToday($("calendar"));
+      if(!ok) toast("Today is outside the selected range");
     });
     $("shiftBtn").addEventListener("click", function(){
       var box=$("shiftBox");

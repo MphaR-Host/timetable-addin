@@ -86,14 +86,28 @@
     return c;
   }
 
-  function range(vis, today){
-    var min=null, max=null;
+  function mkeyDate(k){ var p=String(k||"").split("-"); return p.length===2&&p[0]!==""
+    ? new Date(+p[0],+p[1],1) : null; }
+  function isoWeek(d){
+    var x=new Date(d.getFullYear(),d.getMonth(),d.getDate());
+    x.setDate(x.getDate()+3-((x.getDay()+6)%7));
+    var first=new Date(x.getFullYear(),0,4);
+    return 1+Math.round(((x-first)/86400000-3+((first.getDay()+6)%7))/7);
+  }
+
+  function range(vis, today, mfrom, mto){
+    var min=null, max=null, from, to;
     vis.forEach(function(it){ var s=iStart(it), e=iEnd(it);
       if(!min||s<min) min=s; if(!max||e>max) max=e; });
     if(!min){ min=today; max=addDays(today,13); }
     // a little air either side, and never narrower than two weeks
-    var from=addDays(min,-1), to=addDays(max,2);
+    from=addDays(min,-1); to=addDays(max,2);
     if(daysBetween(from,to)<13) to=addDays(from,13);
+    // explicit month scope (the Months pickers) overrides the padding
+    var mf=mkeyDate(mfrom), mt=mkeyDate(mto);
+    if(mf) from=mf;
+    if(mt){ var le=new Date(mt.getFullYear(),mt.getMonth()+1,0); if(!mf||le>=from) to=le; }
+    if(to<from) to=addDays(from,13);
     return { from:from, to:to, days:daysBetween(from,to)+1 };
   }
 
@@ -113,13 +127,25 @@
 
   function render(target, items, opts){
     opts=opts||{};
-    var D=DENSITY[opts.density]||DENSITY.comfortable;
+    var D={}, base=DENSITY[opts.density]||DENSITY.comfortable;
+    for(var dk in base) D[dk]=base[dk];
     var today=opts.today||today0();
-    var vis=visibleItems(items, opts.hidden);
-    var all=items.filter(function(it){ return iStart(it); });
-    var rg=range(vis, today), W=rg.days*D.dayW;
-    var leftW=D.leftName+3*Math.round(D.fs*6.2);          // name + start/end/status
+    // row window: "start from row N" / "to row M" over the sheet order
+    var listed=visibleItems(items, opts.hidden);
+    var r0=opts.rowFrom!=null&&opts.rowFrom!==""?Math.max(0,+opts.rowFrom):0;
+    var r1=opts.rowTo!=null&&opts.rowTo!==""?Math.min(listed.length-1,+opts.rowTo):listed.length-1;
+    listed=listed.slice(r0, r1>=r0?r1+1:r0);
+    var rg=range(listed, today, opts.from, opts.to);
+    var vis=listed.filter(function(it){ return iEnd(it)>=rg.from && iStart(it)<=rg.to; });
+    var all=listed;
     var sw=Math.round(D.fs*6.2);
+    var leftW=D.leftName+3*sw;                              // name + start/end/status
+    if(opts.fitMonths && opts.viewWidth){                  // "months per row" = months across the window
+      var avail=opts.viewWidth-leftW-24;
+      D.dayW=Math.max(6, Math.min(60, Math.floor(avail/(+opts.fitMonths*30.44))));
+    }
+    var W=rg.days*D.dayW;
+    var showNums=D.dayW>=14;
 
     var prev=target.querySelector(".gt-scroll"), keepL=prev?prev.scrollLeft:0, keepT=prev?prev.scrollTop:0;
     target.innerHTML="";
@@ -129,6 +155,7 @@
     wrap.style.setProperty("--gt-row",D.rowH+"px");
     wrap.style.setProperty("--gt-day",D.dayW+"px");
     wrap.style.setProperty("--gt-sw",sw+"px");
+    wrap.style.setProperty("--gt-hh",Math.round(D.rowH*(1.35+(opts.weekNums?0.55:0)))+"px");
     wrap.dataset.from=fmtISO(rg.from); wrap.dataset.dayw=D.dayW;
 
     /* ---- title + roll-up, as in the reference ---- */
@@ -157,6 +184,19 @@
     hrow.appendChild(hl);
     var hr=document.createElement("div"); hr.className="gt-hr"; hr.style.width=W+"px";
     var mon=document.createElement("div"); mon.className="gt-months";
+    var wks=null;
+    if(opts.weekNums){
+      wks=document.createElement("div"); wks.className="gt-weeks";
+      var wd=new Date(rg.from);
+      while(wd<=rg.to){
+        var toMon=(7-((wd.getDay()+6)%7))%7||7, wEnd=addDays(wd,toMon-1);
+        if(wEnd>rg.to) wEnd=rg.to;
+        var wn=daysBetween(wd,wEnd)+1, wc=document.createElement("div");
+        wc.className="gt-wk"; wc.style.width=(wn*D.dayW)+"px";
+        wc.textContent = wn*D.dayW>=30 ? "W"+isoWeek(wd) : (wn*D.dayW>=14 ? isoWeek(wd) : "");
+        wks.appendChild(wc); wd=addDays(wEnd,1);
+      }
+    }
     var dys=document.createElement("div"); dys.className="gt-days";
     var mi=0, d=new Date(rg.from), firstY=rg.from.getFullYear();
     while(d<=rg.to){
@@ -174,10 +214,12 @@
     for(var i=0;i<rg.days;i++){
       var dd=addDays(rg.from,i), dc=document.createElement("div");
       dc.className="gt-dn"+(isWeekend(dd)?" we":"")+(+dd===+today?" today":"");
-      dc.style.width=D.dayW+"px"; dc.textContent=dd.getDate();
+      dc.style.width=D.dayW+"px";
+      dc.textContent = showNums ? dd.getDate() : (dd.getDay()===1 ? dd.getDate() : "");
+      if(!showNums) dc.style.fontSize="9px";
       dys.appendChild(dc);
     }
-    hr.appendChild(mon); hr.appendChild(dys); hrow.appendChild(hr);
+    hr.appendChild(mon); if(wks) hr.appendChild(wks); hr.appendChild(dys); hrow.appendChild(hr);
     inner.appendChild(hrow);
 
     /* ---- body: column stripes + today line sit under the bars ---- */
@@ -203,7 +245,7 @@
 
     if(!vis.length){
       var empty=document.createElement("div"); empty.className="gt-empty";
-      empty.textContent="No dated tasks to show.";
+      empty.textContent="No tasks in the selected rows / months.";
       body.appendChild(empty);
     }
 
@@ -221,13 +263,18 @@
       row.appendChild(L);
 
       var R=document.createElement("div"); R.className="gt-r"; R.style.width=W+"px";
-      var segs=segments(it);
+      var segs=segments(it), cutL=false, cutR=false;
+      segs=segs.filter(function(sg){ return sg.to>=rg.from && sg.from<=rg.to; }).map(function(sg,i,arr){
+        var o={from:sg.from,to:sg.to};
+        if(o.from<rg.from){ o.from=rg.from; if(i===0) cutL=true; }
+        if(o.to>rg.to){ o.to=rg.to; if(i===arr.length-1) cutR=true; }
+        return o; });
       segs.forEach(function(sg,k){
         var x=daysBetween(rg.from,sg.from)*D.dayW, len=daysBetween(sg.from,sg.to)+1;
         var bar=document.createElement("div"); bar.className="gt-bar gs-"+it.status;
         bar.dataset.id=it.id; bar.dataset.jump=it.id;
-        if(k===0) bar.dataset.first="1";
-        if(k===segs.length-1) bar.dataset.last="1";
+        if(k===0 && !cutL) bar.dataset.first="1";
+        if(k===segs.length-1 && !cutR) bar.dataset.last="1";
         bar.style.left=(x+1)+"px"; bar.style.width=(len*D.dayW-2)+"px";
         bar.style.height=D.barH+"px"; bar.style.top=Math.round((D.rowH-D.barH)/2)+"px";
         barStyle(bar,it);
@@ -356,6 +403,13 @@
     });
   }
 
-  global.Gantt = { render:render, enableDrag:enableDrag, summary:summary,
+  function scrollToToday(root){
+    var sc=root.querySelector(".gt-scroll"), t=root.querySelector(".gt-today");
+    if(!sc||!t) return false;
+    sc.scrollLeft=Math.max(0, t.offsetLeft - 120);
+    return true;
+  }
+
+  global.Gantt = { render:render, scrollToToday:scrollToToday, enableDrag:enableDrag, summary:summary,
                    STATUSES:STATUSES, DENSITY:DENSITY };
 })(window);
